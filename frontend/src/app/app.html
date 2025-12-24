@@ -1,0 +1,36 @@
+<!-- Splash Screen -->
+<div class="splash-screen" *ngIf="isLoading">
+  <div class="splash-content">
+    <div class="splash-logo">⚡</div>
+    <h1>ELITE CONVERTER</h1>
+    <div class="loading-bar">
+      <div class="fill"></div>
+    </div>
+    <div class="status-text">INITIALIZING SYSTEMS...</div>
+
+    <!-- Failsafe Button -->
+    <div style="margin-top: 20px;" *ngIf="showFailsafe">
+      <button (click)="forceStart()"
+        style="padding: 10px 20px; background: red; color: white; border: none; cursor: pointer;">
+        FORCE START SYSTEM
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Main App -->
+<div class="god-layout" *ngIf="!isLoading">
+  <header class="god-header">
+    <div class="logo">
+      <span class="icon">⚡</span>
+      <h1>ELITE <span class="highlight">CONVERTER</span></h1>
+    </div>
+    <div class="status">SYSTEM: ONLINE</div>
+  </header>
+
+  <main class="god-main">
+    <router-outlet></router-outlet>
+  </main>
+
+  <div class="god-particles"></div>
+</div>

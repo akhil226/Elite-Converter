@@ -1,0 +1,116 @@
+<div class="converter-container">
+    <!-- Upload Zone -->
+    <div class="upload-zone" [class.drag-over]="isDragOver" (dragover)="onDragOver($event)"
+        (dragleave)="onDragLeave($event)" (drop)="onDrop($event)" *ngIf="!isProcessing && !conversionComplete">
+
+        <div class="hologram-circle"></div>
+
+        <div class="content">
+            <div class="icon-3d">📁</div>
+            <h2>INITIATE DATA UPLOAD</h2>
+            <p>Drag & Drop PDF or Click to Scan</p>
+
+            <input type="file" #fileInput (change)="onFileSelected($event)" accept=".pdf" hidden>
+            <button class="upload-btn" (click)="fileInput.click()">SELECT PDF FILE</button>
+            <button class="btn-cancel" (click)="loadSampleData()"
+                style="margin-top: 15px; font-size: 0.8rem; border: none; color: #666;">View Sample Data</button>
+        </div>
+    </div>
+
+    <!-- Success Zone (Restore Previous Interface) -->
+    <div class="upload-zone success-mode" *ngIf="!isProcessing && conversionComplete && !showModal">
+        <div class="content">
+            <div class="icon-3d">✨</div>
+            <h2>DATA EXTRACTION COMPLETE</h2>
+            <p>{{ extractedData.length }} RECORDS EXTRACTED</p>
+            <div class="modal-actions" style="justify-content: center; margin-top: 20px;">
+                <button class="btn-confirm" (click)="showModal = true">VIEW DATA</button>
+                <button class="btn-cancel" (click)="reset()" style="margin-left: 10px;">NEW FILE</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Processing Overlay (OCR) -->
+    <div class="processing-overlay" *ngIf="isProcessing">
+        <div class="premium-spinner">
+            <div class="inner-ring"></div>
+            <div class="outer-ring"></div>
+            <div class="core-glow"></div>
+        </div>
+        <div class="status-box">
+            <div class="status-text">{{ statusMessage }}</div>
+            <div class="progress-bar-container">
+                <div class="progress-bar" [style.width.%]="progress"></div>
+            </div>
+            <div class="percentage">{{ progress }}%</div>
+        </div>
+        <div class="console-log">
+            <div *ngFor="let log of logs" class="log-entry">> {{ log }}</div>
+        </div>
+    </div>
+
+    <!-- Configuration & Preview Modal -->
+    <div class="modal-overlay" *ngIf="showModal">
+        <div class="modal-content">
+
+            <!-- Step 1: Header Selection -->
+            <div class="modal-step" *ngIf="modalStep === 'HEADERS'">
+                <h3>Select Data Fields</h3>
+                <p>Choose the columns to extract from the PDF:</p>
+
+                <div class="headers-grid">
+                    <label class="header-option" *ngFor="let header of availableHeaders">
+                        <input type="checkbox" [(ngModel)]="header.enabled">
+                        <span class="checkmark"></span>
+                        {{ header.label }}
+                    </label>
+                </div>
+
+                <div class="modal-actions">
+                    <button class="btn-cancel" (click)="reset()">Cancel</button>
+                    <button class="btn-confirm" (click)="startConversion()">START CONVERSION</button>
+                </div>
+            </div>
+
+            <!-- Step 3: High-Fidelity Table Preview -->
+            <div class="modal-step" *ngIf="modalStep === 'PREVIEW'">
+                <div class="preview-header">
+                    <h3>Extraction Results <span class="badge">{{ extractedData.length }} Records</span></h3>
+                    <div class="actions">
+                        <button class="btn-cancel" (click)="reset()">New Scan</button>
+                        <button class="btn-confirm" (click)="downloadExcel()">DOWNLOAD EXCEL (.XLSX)</button>
+                    </div>
+                </div>
+
+                <div class="table-container">
+                    <table class="premium-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>EPIC NO</th>
+                                <th>NAME</th>
+                                <th>RELATION</th>
+                                <th>RELATIVE NAME</th>
+                                <th>HOUSE</th>
+                                <th>AGE</th>
+                                <th>GENDER</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr *ngFor="let row of extractedData; let i = index">
+                                <td class="dim">{{ row.slNo }}</td>
+                                <td [class.error-text]="row.epicNo === 'INVALID_EPIC'">{{ row.epicNo }}</td>
+                                <td class="mal-cell">{{ row.name }}</td>
+                                <td>{{ row.relation }}</td>
+                                <td class="mal-cell">{{ row.relativeName }}</td>
+                                <td>{{ row.houseNo }}</td>
+                                <td [class.error-text]="!row.age" style="text-align: center;">{{ row.age }}</td>
+                                <td>{{ row.gender }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

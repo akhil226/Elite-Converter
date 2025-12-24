@@ -1,0 +1,91 @@
+  private mergeNativeAndOCR(ids: string[], ocrText: string, nativeText: string): VoterRecord[] {
+    const records: VoterRecord[] = [];
+    
+    console.log('=== Starting merge with', ids.length, 'IDs ===');
+    
+    // For each ID, find its position and extract surrounding text block
+    for (let idIndex = 0; idIndex < ids.length; idIndex++) {
+      const id = ids[idIndex];
+      const record: VoterRecord = {
+        idCardNo: id,
+        pageNo: 1,
+        boxNo: 1
+      };
+      
+      // Find ID position in OCR text
+      const idPos = ocrText.indexOf(id);
+      if (idPos === -1) {
+        console.warn(`ID ${id} not found in OCR text`);
+        records.push(record);
+        continue;
+      }
+      
+      // Extract a block of text around this ID (look backward for serial, forward for data)
+      const blockStart = Math.max(0, idPos - 50);
+      const blockEnd = Math.min(ocrText.length, idPos + 300);
+      const block = ocrText.substring(blockStart, blockEnd);
+      
+      console.log(`\n--- Processing ID: ${id} ---`);
+      console.log('Block:', block.substring(0, 200));
+      
+      // Extract serial number (appears before ID)
+      const beforeId = ocrText.substring(Math.max(0, idPos - 30), idPos);
+      const slNoMatch = beforeId.match(/(\d{1,3})\s*$/);
+      if (slNoMatch) {
+        record.slNo = slNoMatch[1];
+        console.log(`Serial: ${record.slNo}`);
+      }
+      
+      // Extract fields from the block after the ID
+      const afterId = block.substring(block.indexOf(id) + id.length);
+      
+      // Name: പേര് : ...
+      const nameMatch = afterId.match(/പേര്[\u200c\u0d4d]?\s*[:]\s*([^\n]+?)(?=\s*(?:അച്ഛ|ഭർത്താ|വീട്ട|$))/);
+      if (nameMatch) {
+        record.name = nameMatch[1].trim();
+        console.log(`Name: ${record.name}`);
+      }
+      
+      // Father: അച്ഛന്റെ പേര് / അച്ഛൻ്റെ പേര്
+      const fatherMatch = afterId.match(/അച്ഛ[നൻ][്\u200c]?റെ\s*പേര്[\u200c\u0d4d]?\s*[:]\s*([^\n]+?)(?=\s*(?:വീട്ട|പ്രായം|$))/);
+      if (fatherMatch) {
+        record.relation = 'അച്ഛന്റെ പേര്';
+        record.guardianName = fatherMatch[1].trim();
+        console.log(`Father: ${record.guardianName}`);
+      }
+      
+      // Husband: ഭർത്താവിന്റെ പേര് / ഭർത്താവിൻ്റെ പേര്
+      const husbandMatch = afterId.match(/ഭർത്താവി[നൻ][്\u200c]?റെ\s*പേര്[\u200c\u0d4d]?\s*[:]\s*([^\n]+?)(?=\s*(?:വീട്ട|പ്രായം|$))/);
+      if (husbandMatch && !record.guardianName) {
+        record.relation = 'ഭർത്താവിന്റെ പേര്';
+        record.guardianName = husbandMatch[1].trim();
+        console.log(`Husband: ${record.guardianName}`);
+      }
+      
+      // House: വീട്ടു നമ്പർ
+      const houseMatch = afterId.match(/വീട്ടു\s*നമ്പ[റർ]\s*[:]\s*([^\n]+?)(?=\s*(?:പ്രായം|ലിംഗം|ലഭ്യമാണ|ഫോട്ടോ|$))/);
+      if (houseMatch) {
+        record.houseNo = houseMatch[1].trim();
+        console.log(`House: ${record.houseNo}`);
+      }
+      
+      // Age: പ്രായം : XX
+      const ageMatch = afterId.match(/പ്രായം\s*[:]\s*(\d{1,3})/);
+      if (ageMatch) {
+        record.age = ageMatch[1];
+        console.log(`Age: ${record.age}`);
+      }
+      
+      // Gender: ലിംഗം : പുരുഷൻ/സ്ത്രീ
+      const genderMatch = afterId.match(/ലിംഗം\s*[:]\s*(പുരുഷ[നൻ]|സ്ത്ര[ീി])/);
+      if (genderMatch) {
+        record.gender = genderMatch[1];
+        console.log(`Gender: ${record.gender}`);
+      }
+      
+      records.push(record);
+    }
+    
+    console.log('\n=== Final records:', records.length, '===');
+    return records;
+  }

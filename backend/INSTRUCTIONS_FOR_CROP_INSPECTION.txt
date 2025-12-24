@@ -1,0 +1,14 @@
+// Temporary script to save cropped images for inspection
+// Add this to your pdf.ts temporarily after line 99 (after cardImages.push)
+
+// After collecting all cardImages, send first 5 to save endpoint
+if (cardImages.length > 0) {
+  const samplesToSave = cardImages.slice(0, 5);
+  fetch('http://localhost:3001/api/save-crops', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ images: samplesToSave, pageNo: pageNum })
+  }).then(r => r.json()).then(data => {
+    console.log('Saved cropped samples:', data);
+  }).catch(err => console.log('Save endpoint not running'));
+}

@@ -1,0 +1,59 @@
+/* God Mode Global Styles */
+:root {
+  --god-bg: #050505;
+  --god-surface: #101012;
+  --god-surface-hover: #1a1a1e;
+  --god-primary: #00f0ff; /* Cyberpunk Cyan */
+  --god-secondary: #7000ff; /* Deep Neon Purple */
+  --god-accent: #ff0055; /* Radical Red */
+  --god-text: #ffffff;
+  --god-text-muted: #888888;
+  --god-border: rgba(255, 255, 255, 0.1);
+  --god-glow: 0 0 20px rgba(0, 240, 255, 0.3);
+  
+  --font-main: 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--god-bg);
+  color: var(--god-text);
+  font-family: var(--font-main);
+  overflow-x: hidden;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--god-bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--god-surface-hover);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--god-primary);
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes glowPulse {
+  0% { box-shadow: 0 0 5px var(--god-primary); }
+  50% { box-shadow: 0 0 20px var(--god-primary), 0 0 10px var(--god-secondary); }
+  100% { box-shadow: 0 0 5px var(--god-primary); }
+}

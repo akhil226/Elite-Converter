@@ -1,0 +1,355 @@
+import { Injectable } from '@angular/core';
+import * as pdfjsLib from 'pdfjs-dist';
+import { createWorker } from 'tesseract.js';
+import * as XLSX from 'xlsx';
+import { saveAs } from 'file-saver';
+
+// Set worker path for pdf.js (IMPORTANT: This needs to match the installed version)
+// Using a CDN or local asset is common. For this setup, we'll try CDN first for simplicity or set it up in angular.json
+// But a safer bet without complex build config is dynamic import or inline blob if possible.
+// Let's rely on the npm package structure.
+(pdfjsLib as any).GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.mjs`;
+
+export interface VoterRecord {
+  slNo?: string;
+  pageNo?: number;
+  boxNo?: number;
+  idCardNo?: string; // EPIC No
+  name?: string;
+  relation?: string; // Type of relation (Father/Husband)
+  guardianName?: string;
+  houseNo?: string;
+  age?: string;
+  gender?: string;
+}
+
+@Injectable({
+  providedIn: 'root'
+})
+export class PdfService {
+
+  constructor() { }
+
+  async processPdf(file: File, progressCallback: (message: string, percent: number) => void): Promise<VoterRecord[]> {
+    try {
+      progressCallback('Initializing PDF Engine...', 5);
+
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument(arrayBuffer).promise;
+
+      progressCallback(`PDF Loaded. Found ${pdf.numPages} pages.`, 10);
+
+      const allRecords: VoterRecord[] = [];
+
+      // Initialize OCR worker lazily if needed
+      let worker: any = null;
+      const getWorker = async () => {
+        if (!worker) {
+          progressCallback('Initializing Neural OCR Engine...', 15);
+          worker = await createWorker('eng+mal');
+        }
+        return worker;
+      };
+
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const percent = 10 + Math.floor(((i - 1) / pdf.numPages) * 80);
+        progressCallback(`Processing Page ${i}/${pdf.numPages}...`, percent);
+
+        const page = await pdf.getPage(i);
+
+        // Strategy 1: Try Native Text Extraction (FAST)
+        const textContent = await page.getTextContent();
+
+        // Sort items by Y (vertical) then X (horizontal) to reconstruct grid
+        const sortedItems = (textContent.items as any[]).sort((a, b) => {
+          const yDiff = Math.abs(a.transform[5] - b.transform[5]);
+          if (yDiff < 5) { // Same line (tolerance)
+            return a.transform[4] - b.transform[4]; // Sort by X
+          }
+          return b.transform[5] - a.transform[5]; // Sort by Y (top to bottom)
+        });
+
+        // Group into lines
+        const lines: string[] = [];
+        let currentLine: string[] = [];
+        let lastY = sortedItems[0]?.transform[5] || 0;
+
+        sortedItems.forEach((item: any) => {
+          const y = item.transform[5];
+          if (Math.abs(y - lastY) > 5) {
+            if (currentLine.length > 0) {
+              lines.push(currentLine.join(' '));
+              currentLine = [];
+            }
+            lastY = y;
+          }
+          currentLine.push(item.str);
+        });
+        if (currentLine.length > 0) lines.push(currentLine.join(' '));
+
+        const nativeText = lines.join('\n');
+
+        // HYBRID APPROACH: Extract IDs from native text, names from OCR
+        console.log('Using HYBRID extraction (Native + OCR)');
+
+        // Step 1: Extract voter IDs from native text
+        const idRegex = /[A-Z]{3}[0-9]{7}/g;
+        const idsFound = nativeText.match(idRegex) || [];
+        console.log('IDs found in native text:', idsFound);
+
+        if (idsFound.length > 0) {
+          // Step 2: Get OCR text for names
+          const ocrWorker = await getWorker();
+          const viewport = page.getViewport({ scale: 2.0 });
+          const canvas = document.createElement('canvas');
+          const context = canvas.getContext('2d');
+          canvas.height = viewport.height;
+          canvas.width = viewport.width;
+
+          if (context) {
+            await page.render({ canvasContext: context, viewport: viewport, canvas }).promise;
+          }
+
+          const imgData = canvas.toDataURL('image/png');
+          const { data: { text: ocrText } } = await ocrWorker.recognize(imgData);
+
+          console.log('OCR text (first 500 chars):', ocrText.substring(0, 500));
+
+          // Step 3: Merge data
+          const records = this.mergeNativeAndOCR(idsFound, ocrText, nativeText);
+          allRecords.push(...records);
+        } else {
+          // Strategy 2: Fallback to OCR (SLOW)
+          // console.log(`Page ${i}: Low text content. Falling back to OCR.`);
+          const ocrWorker = await getWorker();
+
+          const viewport = page.getViewport({ scale: 2.0 });
+          const canvas = document.createElement('canvas');
+          const context = canvas.getContext('2d');
+          canvas.height = viewport.height;
+          canvas.width = viewport.width;
+
+          if (context) {
+            await page.render({ canvasContext: context, viewport: viewport, canvas }).promise;
+          }
+
+          const imgData = canvas.toDataURL('image/png');
+          const { data: { text } } = await ocrWorker.recognize(imgData);
+
+          console.log('OCR Text Output (Page ' + i + '):', text);
+
+          const records = this.parseVoterList(text);
+          console.log('Parsed Records (Page ' + i + '):', records);
+
+          allRecords.push(...records);
+        }
+      }
+
+      progressCallback('Finalizing Data Structure...', 95);
+      if (worker) {
+        await worker.terminate();
+      }
+
+      progressCallback('Processing Complete.', 100);
+      return allRecords;
+
+    } catch (error) {
+      console.error(error);
+      throw new Error('Processing Failed: ' + error);
+    }
+  }
+
+  private mergeNativeAndOCR(ids: string[], ocrText: string, nativeText: string): VoterRecord[] {
+    const records: VoterRecord[] = [];
+
+    // Split OCR into lines
+    const ocrLines = ocrText.split('\n').map(l => l.trim()).filter(l => l);
+
+    // For each ID, find its card in OCR
+    for (let idIndex = 0; idIndex < ids.length; idIndex++) {
+      const id = ids[idIndex];
+      const record: VoterRecord = {
+        idCardNo: id,
+        pageNo: 1,
+        boxNo: 1
+      };
+
+      // Find ID line in OCR
+      let idLineIndex = -1;
+      for (let i = 0; i < ocrLines.length; i++) {
+        if (ocrLines[i].includes(id)) {
+          idLineIndex = i;
+          break;
+        }
+      }
+
+      if (idLineIndex === -1) {
+        records.push(record);
+        continue;
+      }
+
+      // Look backward for serial number
+      for (let i = idLineIndex - 1; i >= Math.max(0, idLineIndex - 3); i--) {
+        if (/^\d{1,3}$/.test(ocrLines[i])) {
+          record.slNo = ocrLines[i];
+          break;
+        }
+      }
+
+      // Look forward for data fields
+      const searchEnd = Math.min(ocrLines.length, idLineIndex + 15);
+      for (let i = idLineIndex + 1; i < searchEnd; i++) {
+        const line = ocrLines[i];
+
+        // Name
+        if (line.includes('പേര്') && line.includes(':') && !line.includes('അച്ഛ') && !line.includes('ഭർത്താ')) {
+          const match = line.match(/പേര്\s*[:：]\s*(.+)/);
+          if (match && !record.name) record.name = match[1].trim();
+        }
+        // Father
+        else if (line.includes('അച്ഛന്റെ') && line.includes('പേര്')) {
+          const match = line.match(/അച്ഛന്റെ\s*പേര്\s*[:：]\s*(.+)/);
+          if (match) {
+            record.relation = 'അച്ഛന്റെ പേര്';
+            record.guardianName = match[1].trim();
+          }
+        }
+        // Husband
+        else if ((line.includes('ഭർത്താവിന്റെ') || line.includes('ഭര്‍ത്താവിന്റെ')) && line.includes('പേര്')) {
+          const match = line.match(/ഭ[ർര്‍]ത്താവിന്റെ\s*പേര്\s*[:：]\s*(.+)/);
+          if (match) {
+            record.relation = 'ഭർത്താവിന്റെ പേര്';
+            record.guardianName = match[1].trim();
+          }
+        }
+        // House - handle both വീട്ടു and വിട്ടു
+        else if ((line.includes('വീട്ടു') || line.includes('വിട്ടു')) && line.includes('നമ്പ')) {
+          const match = line.match(/[വ][ീി]ട്ടു\s*നമ്പ[റർര്‍]\s*[:：]\s*(.+?)(?=\s*(?:പ്രായം|ലിംഗം|\d|$))/);
+          if (match) {
+            record.houseNo = match[1].trim();
+            console.log(`[ID: ${id}] Found house: ${record.houseNo}`);
+          }
+        }
+        // Age and Gender - handle missing space
+        else if (line.includes('പ്രായം') && line.includes('ലിംഗം')) {
+          const ageMatch = line.match(/പ്രായം\s*[:：]?\s*(\d{1,3})/);
+          const genderMatch = line.match(/ലിംഗം\s*[:：]?\s*(പുരുഷ[നൻ്]|സ്ത്ര[ീി])/);
+          if (ageMatch) {
+            record.age = ageMatch[1];
+            console.log(`[ID: ${id}] Found age: ${record.age}`);
+          }
+          if (genderMatch) {
+            record.gender = genderMatch[1];
+            console.log(`[ID: ${id}] Found gender: ${record.gender}`);
+          }
+        }
+        // Stop at next ID
+        if (i > idLineIndex + 1 && /[A-Z]{3}[0-9]{7}/.test(line)) break;
+      }
+
+      records.push(record);
+    }
+
+    console.log('Merged records:', records);
+    return records;
+  }
+
+  private parseVoterList(text: string): VoterRecord[] {
+    const records: VoterRecord[] = [];
+    const idRegex = /[A-Z]{3}[0-9]{7}/g;
+
+    console.log('=== PARSER DEBUG ===');
+    console.log('Input text length:', text.length);
+    console.log('First 500 chars:', text.substring(0, 500));
+
+    // Split into lines and process
+    const lines = text.split('\n');
+    console.log('Total lines:', lines.length);
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.length < 15) continue;
+
+      // Skip header rows
+      if (trimmed.includes('Serial') || trimmed.includes('Voter ID') ||
+        trimmed.includes('Name') || trimmed.includes('Guardian') ||
+        trimmed.includes('Electors')) continue;
+
+      // Find all voter IDs in this line
+      const ids = trimmed.match(idRegex);
+      if (!ids) continue;
+
+      console.log('Found IDs:', ids, 'in line:', trimmed);
+
+      // Process each ID found (table rows)
+      for (const id of ids) {
+        const record: VoterRecord = { idCardNo: id };
+
+        // Find where this ID appears in the line
+        const idPos = trimmed.indexOf(id);
+
+        // Get everything after the ID
+        let remaining = trimmed.substring(idPos + id.length).trim();
+
+        // Try to extract fields by splitting on multiple spaces (table columns)
+        const parts = remaining.split(/\s{2,}/).map(p => p.trim()).filter(p => p);
+
+        // Assign fields in order: Name, Guardian, House, Age, Gender
+        if (parts.length >= 1) {
+          record.name = parts[0];
+        }
+        if (parts.length >= 2) {
+          record.guardianName = parts[1];
+        }
+        if (parts.length >= 3) {
+          record.houseNo = parts[2];
+        }
+        if (parts.length >= 4) {
+          // Check if this is age
+          const agePart = parts[3];
+          if (/^\d{1,2}$/.test(agePart)) {
+            record.age = agePart;
+            if (parts.length >= 5) {
+              record.gender = parts[4];
+            }
+          } else {
+            // Might be age+gender together like "65 M"
+            const match = agePart.match(/(\d{2})\s*([MF])/);
+            if (match) {
+              record.age = match[1];
+              record.gender = match[2];
+            }
+          }
+        }
+
+        // Auto-generate serial number
+        record.slNo = (records.length + 1).toString();
+
+        records.push(record);
+      }
+    }
+
+    return records;
+  }
+
+  public generateExcelPublic(data: VoterRecord[], headers: { key: keyof VoterRecord; label: string; enabled: boolean }[]) {
+    // Filter and map data based on headers
+    const filteredData = data.map(record => {
+      const row: any = {};
+      headers.forEach(h => {
+        if (h.enabled) {
+          row[h.label] = record[h.key] || '';
+        }
+      });
+      return row;
+    });
+
+    const ws: XLSX.WorkSheet = XLSX.utils.json_to_sheet(filteredData);
+    const wb: XLSX.WorkBook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Voters');
+    const excelBuffer: any = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const dataBlob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8' });
+    saveAs(dataBlob, `VoterList_Converted_${Date.now()}.xlsx`);
+  }
+}
+
